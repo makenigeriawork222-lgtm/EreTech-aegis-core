@@ -63,8 +63,8 @@ We welcome Python developers, AI scientists, hardware tinkerers, and cybersecuri
 
 ## 🎓 Learn the Full 7-Step Blueprint
 Want to learn how to connect this Edge Node to **Firebase, Google Cloud Run, WebRTC, and a global Security Marketplace** using 100% free Google tools?
-- 👉 **Enroll in the Masterclass on Selar:** `https://www.selar.com/h006122u5'
-- 📺 **Watch Live Demos on YouTube:** `https://www.youtube.com/@CCTVGuruNG`
+- 👉 **Enroll in the Masterclass on Selar:** `[https://www.selar.com/h006122u5r]`
+- 📺 **Watch Live Demos on YouTube:** `https://www.youtube.com/@CCTVGuruNG]`
 
 ---
 
