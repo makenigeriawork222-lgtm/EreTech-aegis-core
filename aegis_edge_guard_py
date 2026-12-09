@@ -1,0 +1,130 @@
+import os
+import sys
+import time
+import base64
+import argparse
+from datetime import datetime
+import cv2
+import numpy as np
+import mediapipe as mp
+from mediapipe.tasks import python
+from mediapipe.tasks.python import vision
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+
+def load_encryption_key() -> bytes:
+    """Loads a 256-bit AES key from environment variables (Zero Hardcoded Secrets)."""
+    key_b64 = os.environ.get("AEGIS_SECRET_KEY")
+    if not key_b64:
+        print("⚠️  [WARNING] AEGIS_SECRET_KEY not set. Generating temporary session key...")
+        key = AESGCM.generate_key(bit_length=256)
+        print(f"🔑 Session Key (Save this to decrypt alerts): {base64.b64encode(key).decode()}\n")
+        return key
+    return base64.b64decode(key_b64)
+
+
+def encrypt_and_save_evidence(frame: np.ndarray, key: bytes, event_type: str, output_dir: str = "encrypted_vault") -> str:
+    """Encodes frame to JPEG and scrambles bytes using military-grade AES-256-GCM."""
+    os.makedirs(output_dir, exist_ok=True)
+    success, buffer = cv2.imencode(".jpg", frame)
+    if not success:
+        raise RuntimeError("Failed to encode video frame.")
+
+    raw_bytes = buffer.tobytes()
+    aesgcm = AESGCM(key)
+    nonce = os.urandom(12)  # 96-bit unique cryptographic nonce per frame
+    ciphertext = aesgcm.encrypt(nonce, raw_bytes, None)
+
+    timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S_%f")
+    filename = os.path.join(output_dir, f"{event_type}_{timestamp}.aegis.enc")
+
+    with open(filename, "wb") as f:
+        f.write(nonce + ciphertext)
+
+    return filename
+
+
+def detect_lens_tamper(frame: np.ndarray, brightness_threshold: float = 12.0) -> bool:
+    """Detects physical camera sabotage (lens spray-painted, covered, or sudden blackout)."""
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    mean_brightness = float(np.mean(gray))
+    return mean_brightness < brightness_threshold
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Aegis-Eye Core: Edge-AI & AES-256 CCTV Guard")
+    parser.add_argument("--source", default="0", help="Camera index (0) or RTSP stream URL")
+    parser.add_argument("--model", default="detector.tflite", help="Path to MediaPipe TFLite model")
+    parser.add_argument("--confidence", type=float, default=0.55, help="AI detection confidence threshold")
+    parser.add_argument("--cooldown", type=int, default=5, help="Seconds between encrypted alert captures")
+    args = parser.parse_args()
+
+    if not os.path.exists(args.model):
+        print(f"❌ Model file '{args.model}' not found. Run:")
+        print("wget -O detector.tflite https://googleapis.com")
+        sys.exit(1)
+
+    secret_key = load_encryption_key()
+
+    # Initialize MediaPipe Edge-AI Detector (Human Intruder Filter)
+    base_options = python.BaseOptions(model_asset_path=args.model)
+    options = vision.ObjectDetectorOptions(
+        base_options=base_options,
+        score_threshold=args.confidence,
+        category_allowlist=["person"]
+    )
+    detector = vision.ObjectDetector.create_from_options(options)
+
+    video_source = int(args.source) if args.source.isdigit() else args.source
+    cap = cv2.VideoCapture(video_source)
+
+    if not cap.isOpened():
+        print(f"❌ Unable to open video stream: {args.source}")
+        sys.exit(1)
+
+    print("🛡️  AEGIS-EYE CORE ACTIVE | Offline Edge-AI + AES-256-GCM Encryption Running...")
+    last_alert_time = 0
+
+    try:
+        while True:
+            ret, frame = cap.read()
+            if not ret:
+                print("⚠️  Stream interrupted. Reconnecting in 2 seconds...")
+                time.sleep(2)
+                continue
+
+            now = time.time()
+
+            # 1. Anti-Tamper Check (Lens Covered / Blackout)
+            if detect_lens_tamper(frame):
+                if now - last_alert_time >= args.cooldown:
+                    enc_file = encrypt_and_save_evidence(frame, secret_key, "TAMPER_ALERT")
+                    print(f"🚨 [TAMPER DETECTED] Lens obstructed/blackout! Encrypted evidence saved: {enc_file}")
+                    last_alert_time = now
+                continue
+
+            # 2. Edge-AI Human Intruder Detection
+            rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
+            results = detector.detect(mp_image)
+
+            if results.detections and (now - last_alert_time >= args.cooldown):
+                annotated = frame.copy()
+                for det in results.detections:
+                    bbox = det.bounding_box
+                    p1 = (int(bbox.origin_x), int(bbox.origin_y))
+                    p2 = (int(bbox.origin_x + bbox.width), int(bbox.origin_y + bbox.height))
+                    cv2.rectangle(annotated, p1, p2, (0, 0, 255), 3)
+
+                enc_file = encrypt_and_save_evidence(annotated, secret_key, "INTRUDER_ALERT")
+                print(f"🚨 [INTRUDER DETECTED] {len(results.detections)} person(s) spotted! Locked with AES-256: {enc_file}")
+                last_alert_time = now
+
+    except KeyboardInterrupt:
+        print("\n🛑 Aegis-Eye Core safely shut down.")
+    finally:
+        cap.release()
+
+
+if __name__ == "__main__":
+    main()
