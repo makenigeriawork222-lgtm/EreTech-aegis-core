@@ -1,0 +1,79 @@
+
+import os
+import sys
+import base64
+import argparse
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.exceptions import InvalidTag
+
+
+def load_decryption_key(cli_key: str = None) -> bytes:
+    """Loads the 256-bit AES key from CLI argument or environment variable."""
+    key_b64 = cli_key or os.environ.get("AEGIS_SECRET_KEY")
+    if not key_b64:
+        print("❌ [ERROR] Decryption key missing!")
+        print("Set AEGIS_SECRET_KEY in your environment or pass --key <BASE64_KEY>.")
+        sys.exit(1)
+    try:
+        key = base64.b64decode(key_b64)
+        if len(key) != 32:
+            raise ValueError("Key must be exactly 32 bytes (256 bits).")
+        return key
+    except Exception as e:
+        print(f"❌ [ERROR] Invalid key format: {e}")
+        sys.exit(1)
+
+
+def decrypt_file(enc_path: str, key: bytes, output_dir: str = "decrypted_evidence") -> str:
+    """Decrypts an AES-256-GCM .aegis.enc evidence file and verifies integrity."""
+    if not os.path.exists(enc_path):
+        raise FileNotFoundError(f"Encrypted file not found: {enc_path}")
+
+    with open(enc_path, "rb") as f:
+        data = f.read()
+
+    if len(data) < 28:  # 12-byte nonce + 16-byte GCM auth tag minimum
+        raise ValueError("File is corrupted or too small to be valid Aegis evidence.")
+
+    # Extract the 96-bit nonce (first 12 bytes) and ciphertext
+    nonce = data[:12]
+    ciphertext = data[12:]
+
+    aesgcm = AESGCM(key)
+    try:
+        plaintext_jpg = aesgcm.decrypt(nonce, ciphertext, None)
+    except InvalidTag:
+        raise PermissionError("🚨 INTEGRITY FAILURE: Wrong decryption key OR file was tampered with!")
+
+    os.makedirs(output_dir, exist_ok=True)
+    base_name = os.path.basename(enc_path).replace(".aegis.enc", "_UNLOCKED.jpg")
+    out_path = os.path.join(output_dir, base_name)
+
+    with open(out_path, "wb") as out_f:
+        out_f.write(plaintext_jpg)
+
+    return out_path
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Aegis-Eye Core: AES-256-GCM Evidence Decryptor")
+    parser.add_argument("--file", required=True, help="Path to the .aegis.enc file to unlock")
+    parser.add_argument("--key", default=None, help="Base64 256-bit secret key (or use AEGIS_SECRET_KEY env var)")
+    parser.add_argument("--out", default="decrypted_evidence", help="Folder to save unlocked JPEG image")
+    args = parser.parse_args()
+
+    secret_key = load_decryption_key(args.key)
+
+    try:
+        unlocked_file = decrypt_file(args.file, secret_key, args.out)
+        print(f"✅ [SUCCESS] Integrity verified & evidence unlocked: {unlocked_file}")
+    except PermissionError as pe:
+        print(str(pe))
+        sys.exit(1)
+    except Exception as e:
+        print(f"❌ [ERROR] Failed to decrypt evidence: {e}")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
