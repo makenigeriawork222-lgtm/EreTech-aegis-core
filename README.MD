@@ -1,3 +1,5 @@
+
+https://www.youtube.com/@CCTVGuruNG
 # 🛡️ Aegis-Eye Core (`aegis-eye-core`)
 ### Open-Source, Offline-First Edge AI & AES-256 Encrypted CCTV Security Engine
 
