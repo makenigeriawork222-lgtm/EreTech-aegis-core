@@ -1,0 +1,31 @@
+name: Basic Automation Workflow
+
+# 1. Triggers: When should this run?
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+# 2. Jobs: What tasks should run?
+jobs:
+  build-and-test:
+    # The virtual machine environment
+    runs-on: ubuntu-latest
+
+    # 3. Steps: Sequential commands to execute
+    steps:
+      # Checks out your repository code so the workflow can access it
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Runs a simple shell command
+      - name: Run a greeting script
+        run: echo "Hello! GitHub Actions is running."
+
+      # Runs a multi-line script
+      - name: Check environment
+        run: |
+          echo "Checking Node and Python versions..."
+          node -v
+          python3 --version
